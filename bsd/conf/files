@@ -102,7 +102,8 @@ bsd/dev/dtrace/fasttrap.c		optional config_dtrace
 
 bsd/dev/random/randomdev.c		standard
 
-bsd/dev/memdev.c			standard
+bsd/dev/memdev.c
+bsd/dev/vblk.c
 bsd/dev/mem.c				standard
 bsd/dev/munge.c 			optional config_requires_u32_munging
 bsd/dev/unix_startup.c			standard
@@ -152,6 +153,8 @@ bsd/miscfs/devfs/devfs_tree.c		optional devfs
 bsd/miscfs/devfs/devfs_vnops.c		optional devfs
 bsd/miscfs/devfs/devfs_vfsops.c		optional devfs
 
+bsd/miscfs/ionifs/ionifs_vfsops.c	optional ionifs
+bsd/miscfs/ionifs/ionifs_vnops.c	optional ionifs
 bsd/miscfs/mockfs/mockfs_fsnode.c	optional mockfs
 bsd/miscfs/mockfs/mockfs_vfsops.c	optional mockfs
 bsd/miscfs/mockfs/mockfs_vnops.c	optional mockfs

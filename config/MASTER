@@ -112,6 +112,7 @@ options		CONFIG_WORKLOOP_DEBUG	# <config_workloop_debug>
 #	4.4 filesystems
 #
 options		MOCKFS		# Boot from an executable	# <mockfs>
+options		IONIFS		# Ioni minimal read-only rootfs	# <ionifs>
 options		FIFO		# fifo support			# <fifo>
 options		FDESC		# fdesc_fs support		# <fdesc>
 options		DEVFS		# devfs support			# <devfs>

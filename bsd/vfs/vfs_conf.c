@@ -101,6 +101,8 @@ extern struct vfsops bindfs_vfsops;
 #if MOCKFS
 extern  struct vfsops mockfs_vfsops;
 extern  int mockfs_mountroot(mount_t, vnode_t, vfs_context_t);
+extern  struct vfsops ionifs_vfsops;
+extern  int ionifs_mountroot(mount_t, vnode_t, vfs_context_t);
 #endif /* MOCKFS */
 
 enum fs_type_num {
@@ -109,7 +111,8 @@ enum fs_type_num {
 	FT_ROUTEFS = 21,
 	FT_NULLFS = 22,
 	FT_BINDFS = 23,
-	FT_MOCKFS  = 0x6D6F636B
+	FT_MOCKFS  = 0x6D6F636B,
+	FT_IONIFS  = 0x696F6E69
 };
 
 int fstypenumstart = FT_BINDFS + 1;
@@ -212,6 +215,24 @@ static struct vfstable vfstbllist[] = {
 	},
 #endif /* MOCKFS */
 
+#if IONIFS
+	{
+		.vfc_vfsops = &ionifs_vfsops,
+		.vfc_name = "ionifs",
+		.vfc_typenum = FT_IONIFS,
+		.vfc_refcount = 0,
+		.vfc_flags = MNT_LOCAL | MNT_RDONLY,
+		.vfc_mountroot = ionifs_mountroot,
+		.vfc_next = NULL,
+		.vfc_reserved1 = 0,
+		.vfc_reserved2 = 0,
+		.vfc_vfsflags = VFC_VFS64BITREADY,
+		.vfc_descptr = NULL,
+		.vfc_descsize = 0,
+		.vfc_sysctl = NULL
+	},
+#endif /* IONIFS */
+
 #if ROUTEFS
 	/* If we are configured for it, mockfs should always be the last standard entry (and thus the last FS we attempt mountroot with) */
 	{
@@ -297,6 +318,10 @@ extern const struct vnodeopv_desc devfs_fdesc_vnodeop_opv_desc;
 extern const struct vnodeopv_desc mockfs_vnodeop_opv_desc;
 #endif /* MOCKFS */
 
+#if IONIFS
+extern const struct vnodeopv_desc ionifs_vnodeop_opv_desc;
+#endif /* IONIFS */
+
 extern const struct vnodeopv_desc nullfs_vnodeop_opv_desc;
 extern const struct vnodeopv_desc bindfs_vnodeop_opv_desc;
 
@@ -326,5 +351,8 @@ const struct vnodeopv_desc *vfs_opv_descs[] = {
 #if MOCKFS
 	&mockfs_vnodeop_opv_desc,
 #endif /* MOCKFS */
+#if IONIFS
+	&ionifs_vnodeop_opv_desc,
+#endif /* IONIFS */
 	NULL
 };
