@@ -159,31 +159,41 @@ static bool ps2_keyboard_cmd(uint8_t cmd)
 
 struct ioni_ps2_keymap_entry {
         uint8_t make;
-        const char* name;
+        char base;
+        char shifted;
 };
 
 static const struct ioni_ps2_keymap_entry ioni_ps2_keymap[] = {
-        {0x1E, "a"}, {0x30, "b"}, {0x2E, "c"}, {0x20, "d"}, {0x12, "e"},
-        {0x21, "f"}, {0x22, "g"}, {0x23, "h"}, {0x17, "i"}, {0x24, "j"},
-        {0x25, "k"}, {0x26, "l"}, {0x32, "m"}, {0x31, "n"}, {0x18, "o"},
-        {0x19, "p"}, {0x10, "q"}, {0x13, "r"}, {0x1F, "s"}, {0x14, "t"},
-        {0x16, "u"}, {0x2F, "v"}, {0x11, "w"}, {0x2D, "x"}, {0x15, "y"},
-        {0x2C, "z"},
-        {0x02, "1"}, {0x03, "2"}, {0x04, "3"}, {0x05, "4"}, {0x06, "5"},
-        {0x07, "6"}, {0x08, "7"}, {0x09, "8"}, {0x0A, "9"}, {0x0B, "0"},
-        {0x39, "space"}, {0x1C, "enter"}, {0x0E, "backspace"}, {0x0F, "tab"},
-        {0x2A, "lshift"}, {0x36, "rshift"}, {0x1D, "lctrl"}, {0x38, "lalt"},
-        {0x01, "esc"},
+        {0x1E, 'a', 'A'}, {0x30, 'b', 'B'}, {0x2E, 'c', 'C'}, {0x20, 'd', 'D'},
+        {0x12, 'e', 'E'}, {0x21, 'f', 'F'}, {0x22, 'g', 'G'}, {0x23, 'h', 'H'},
+        {0x17, 'i', 'I'}, {0x24, 'j', 'J'}, {0x25, 'k', 'K'}, {0x26, 'l', 'L'},
+        {0x32, 'm', 'M'}, {0x31, 'n', 'N'}, {0x18, 'o', 'O'}, {0x19, 'p', 'P'},
+        {0x10, 'q', 'Q'}, {0x13, 'r', 'R'}, {0x1F, 's', 'S'}, {0x14, 't', 'T'},
+        {0x16, 'u', 'U'}, {0x2F, 'v', 'V'}, {0x11, 'w', 'W'}, {0x2D, 'x', 'X'},
+        {0x15, 'y', 'Y'}, {0x2C, 'z', 'Z'},
+        {0x02, '1', '!'}, {0x03, '2', '@'}, {0x04, '3', '#'}, {0x05, '4', '$'},
+        {0x06, '5', '%'}, {0x07, '6', '^'}, {0x08, '7', '&'}, {0x09, '8', '*'},
+        {0x0A, '9', '('}, {0x0B, '0', ')'},
+        {0x0C, '-', '_'}, {0x0D, '=', '+'}, {0x1A, '[', '{'}, {0x1B, ']', '}'},
+        {0x27, ';', ':'}, {0x28, '\'', '"'}, {0x29, '`', '~'}, {0x2B, '\\', '|'},
+        {0x33, ',', '<'}, {0x34, '.', '>'}, {0x35, '/', '?'},
+        {0x39, ' ', ' '}, {0x1C, '\r', '\r'}, {0x0E, 0x7F, 0x7F},
+        {0x0F, '\t', '\t'}, {0x01, 0x1B, 0x1B},
 };
 
-static const char* decode_set1(uint8_t make)
+static int decode_set1(uint8_t make, bool shift, char* out)
 {
         for (unsigned i = 0; i < sizeof(ioni_ps2_keymap)
                 / sizeof(ioni_ps2_keymap[0]); i++)
-                if (ioni_ps2_keymap[i].make == make)
-                        return ioni_ps2_keymap[i].name;
-        return NULL;
+                if (ioni_ps2_keymap[i].make == make) {
+                        *out = shift ? ioni_ps2_keymap[i].shifted
+                                     : ioni_ps2_keymap[i].base;
+                        return 1;
+                }
+        return 0;
 }
+
+extern "C" void cons_cinput(char ch);
 
 /* ------------------------------------------------------------------ */
 /* driver                                                               */
@@ -197,6 +207,7 @@ public:
         void stop(IOService * provider) APPLE_KEXT_OVERRIDE;
 
 private:
+        bool shiftState;
         static void pollThread(void* arg, wait_result_t wr);
         void pollLoop(void);
 };
@@ -206,7 +217,6 @@ OSDefineMetaClassAndStructors(com_ioni_ps2, IOService);
 void
 com_ioni_ps2::pollLoop(void)
 {
-        bool shift = false;
         for (;;) {
                 uint8_t status = inb_port(PS2_STATUS);
                 if ((status & SR_OBF) == 0) {
@@ -218,14 +228,15 @@ com_ioni_ps2::pollLoop(void)
                 uint8_t make = sc & 0x7F;
 
                 if (make == 0x2A || make == 0x36) {
-                        shift = !break_code;
+                        shiftState = !break_code;
                         continue;
                 }
-                const char* key = decode_set1(make);
-                if (key == NULL)
+                if (break_code)
                         continue;
-                IOLog("com.ioni.ps2: key %s%s [%02x]\n", key,
-                    break_code ? " up" : " down", sc);
+                char ch;
+                if (!decode_set1(make, shiftState, &ch))
+                        continue;
+                cons_cinput(ch);
         }
 }
 
@@ -301,7 +312,7 @@ com_ioni_ps2::start(IOService * provider)
         if (kernel_thread_start(&com_ioni_ps2::pollThread, this, &th)
             == KERN_SUCCESS) {
                 thread_deallocate(th);
-                IOLog("com.ioni.ps2: poll thread launched (10ms)\n");
+                IOLog("com.ioni.ps2: poll thread launched (10ms), console input wired\n");
         } else {
                 IOLog("com.ioni.ps2: poll thread launch FAILED\n");
                 return false;
