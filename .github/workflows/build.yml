@@ -159,7 +159,7 @@ jobs:
   boot-kc:
     name: boot KC in QEMU (xnu-loader, fileset path)
     runs-on: ubuntu-24.04
-    needs: kernel-kc
+    needs: [kernel-kc, userland]
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -185,6 +185,12 @@ jobs:
           name: ioni-kc-X86_64
           path: BUILD/kc
 
+      - name: fetch rootfs image
+        uses: actions/download-artifact@v4
+        with:
+          name: ioni-rootfs
+          path: BUILD/rootfs
+
       - name: boot KC in qemu
         run: |
           KC=$(find BUILD/kc -type f -name '*.kc' | head -n1)
@@ -196,9 +202,11 @@ jobs:
           # transitional (IDs 0x1000/0x1001/0x1009) so the completed
           # upstream legacy transport drives them; modern-only devices
           # would be skipped (upstream modern transport is unfinished).
-          IONI_BOOT_ARGS="-v keepsyms=1 serial=3 debug=0x8 kt=2 startup_debug=1 kextlog=0x440bd" \
-            IONI_QEMU_EXTRA="-global virtio-pci.disable-legacy=off -device virtio-net-pci,netdev=ioni0 -netdev user,id=ioni0 -device virtio-9p-pci,fsdev=ioni9p,mount_tag=ionishare -fsdev local,id=ioni9p,path=/tmp,security_model=none" \
-            IONI_BOOT_OK_MARKS="com.ioni.hello: started com.ioni.virtio: root started virtio-blk: sector 0 read ok 9P2000.L negotiation with QEMU CONFIRMED com.ioni.virtio.net: device MAC com.ioni.ps2: keyboard ready" \
+          ROOTFS_IMG=$(find BUILD/rootfs -name 'ioni-rootfs.img' | head -n1)
+          test -s "$ROOTFS_IMG"
+          IONI_BOOT_ARGS="-v keepsyms=1 serial=3 debug=0x8 kt=2 startup_debug=1 kextlog=0x440bd rd=vblk0" \
+            IONI_QEMU_EXTRA="-global virtio-pci.disable-legacy=off -device virtio-net-pci,netdev=ioni0 -netdev user,id=ioni0 -device virtio-9p-pci,fsdev=ioni9p,mount_tag=ionishare -fsdev local,id=ioni9p,path=/tmp,security_model=none -drive if=virtio,format=raw,file=$ROOTFS_IMG,snapshot=on" \
+            IONI_BOOT_OK_MARKS="com.ioni.hello: started com.ioni.virtio: root started virtio-blk: sector 0 read ok 9P2000.L negotiation with QEMU CONFIRMED com.ioni.virtio.net: device MAC com.ioni.ps2: keyboard ready ionifs: root mounted ionish: interactive session ready" \
             IONI_QEMU_TIMEOUT=600 IONI_QEMU_SMP=1 ./scripts/qemu-boot.sh "$KC" BUILD/kc-boot
 
       - name: upload KC boot logs
@@ -362,7 +370,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ioni-rootfs
-          path: BUILD/ioni-rootfs.dmg
+          path: |
+            BUILD/ioni-rootfs.dmg
+            BUILD/ioni-rootfs.img
           if-no-files-found: error
 
   userland-hunt:
