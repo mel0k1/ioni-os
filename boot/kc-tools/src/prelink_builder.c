@@ -219,8 +219,8 @@ int main(int argc, char *argv[]) {
     lk->info_plist_len = kb->info_plist_len;
 
     if (link_kext(kb->binary, kb->binary_size, &ksyms, vmcursor, lk) != 0) {
-      fprintf(stderr, "link_kext failed for %s (skipping)\n", kb->id);
-      continue;
+      fprintf(stderr, "link_kext failed for %s\n", kb->id);
+      exit(1);
     }
     patch_kmod_info(lk);
     symtab_merge_from_linked(&ksyms, lk);

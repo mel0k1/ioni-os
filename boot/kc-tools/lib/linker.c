@@ -1359,8 +1359,10 @@ int link_kext(const uint8_t *kext_data, size_t kext_size,
     }
   }
 
-  if (nerrs)
+  if (nerrs) {
     fprintf(stderr, "  link_kext: %u unresolved symbols\n", nerrs);
+    return -1;
+  }
 
   if (dyld_info && nseginfo) {
     const struct dyld_info_command *di = (const struct dyld_info_command *)dyld_info;
