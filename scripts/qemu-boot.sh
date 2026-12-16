@@ -279,8 +279,7 @@ if [ -n "$HUNT_LOG" ]; then
         -D "$OUT_DIR/qemu-debug.log" \
         $PFLASH_ARGS \
             -drive "if=virtio,format=raw,file=$ESP_IMG,snapshot=on" \
-        $IONI_QEMU_EXTRA \
-        $IONI_QEMU_EXTRA \
+        ${IONI_QEMU_EXTRA:-} \
         $QEMU_GDB_EXTRA \
         > "$OUT_DIR/qemu-stdout.log" 2>&1 &
     QEMU_PID=$!
@@ -309,7 +308,7 @@ timeout "$QEMU_TIMEOUT" qemu-system-x86_64 \
     -D "$OUT_DIR/qemu-debug.log" \
     $PFLASH_ARGS \
     -drive "if=virtio,format=raw,file=$ESP_IMG,snapshot=on" \
-    $IONI_QEMU_EXTRA \
+    ${IONI_QEMU_EXTRA:-} \
     > "$OUT_DIR/qemu-stdout.log" 2>&1
 QEMU_RC=$?
 set -e
