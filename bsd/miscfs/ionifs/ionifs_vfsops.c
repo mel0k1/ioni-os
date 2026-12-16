@@ -28,35 +28,35 @@ le32(const uint8_t *p)
 }
 
 static int
-ionifs_read_blocks(vnode_t devvp, uint32_t lba, uint32_t count, void *buf, uint32_t bufsize)
+ionifs_read_bytes(vnode_t devvp, uint32_t byte_off, void *buf, uint32_t len)
 {
 	int error;
 	struct buf *bp;
-	uint32_t left;
-	uint32_t chunk;
-	uint32_t lba_i;
-	caddr_t src;
+	uint32_t lba;
+	uint32_t done;
+	caddr_t dst;
 
-	if (bufsize < count * IONIFS_SECTOR_SIZE) {
-		return ENOMEM;
-	}
-
-	left = count;
-	lba_i = lba;
-	src = NULL;
-	while (left > 0) {
-		chunk = left > 8 ? 8 : left;
-		error = buf_bread(devvp, (daddr64_t)lba_i, chunk * IONIFS_SECTOR_SIZE, &bp);
+	done = 0;
+	dst = (caddr_t)buf;
+	while (done < len) {
+		lba = (byte_off + done) / IONIFS_SECTOR_SIZE;
+		error = buf_bread(devvp, (daddr64_t)lba, IONIFS_SECTOR_SIZE, &bp);
 		if (error) {
 			buf_brelse(bp);
 			return error;
 		}
-		src = (caddr_t)buf + (lba_i - lba) * IONIFS_SECTOR_SIZE;
-		memcpy(src, (void *)buf_dataptr(bp), chunk * IONIFS_SECTOR_SIZE);
+		{
+			uint32_t sector_start = lba * IONIFS_SECTOR_SIZE;
+			uint32_t from = (byte_off + done) - sector_start;
+			uint32_t take = IONIFS_SECTOR_SIZE - from;
+			if (take > len - done) {
+				take = len - done;
+			}
+			memcpy(dst + done, (void *)(buf_dataptr(bp) + from), take);
+			done += take;
+		}
 		buf_markclean(bp);
 		buf_brelse(bp);
-		left -= chunk;
-		lba_i += chunk;
 	}
 
 	return 0;
@@ -71,7 +71,6 @@ ionifs_load_tree(mount_t mp, const struct ionifs_superblock *sb, vnode_t devvp)
 	uint32_t i;
 	uint32_t j;
 	uint32_t n;
-	uint32_t data_lba;
 	int error;
 
 	if (sb->inode_count == 0 || sb->inode_count > IONIFS_INODE_MAX) {
@@ -86,7 +85,7 @@ ionifs_load_tree(mount_t mp, const struct ionifs_superblock *sb, vnode_t devvp)
 		return ENOMEM;
 	}
 
-	error = ionifs_read_blocks(devvp, sb->inode_lba, (IONIFS_INODE_SIZE * sb->inode_count + IONIFS_SECTOR_SIZE - 1) / IONIFS_SECTOR_SIZE,
+	error = ionifs_read_bytes(devvp, sb->inode_lba * IONIFS_SECTOR_SIZE,
 	    inodes, IONIFS_INODE_SIZE * sb->inode_count);
 	if (error) {
 		kfree_data(nodes, sizeof(struct ionifs_node) * sb->inode_count);
@@ -121,12 +120,11 @@ ionifs_load_tree(mount_t mp, const struct ionifs_superblock *sb, vnode_t devvp)
 		if (n > IONIFS_INODE_MAX) {
 			n = IONIFS_INODE_MAX;
 		}
-		data_lba = nodes[i].data_lba;
 		if (nodes[i].size > IONIFS_SECTOR_SIZE * 8) {
 			continue;
 		}
-		error = ionifs_read_blocks(devvp, (uint32_t)data_lba, (nodes[i].size + IONIFS_SECTOR_SIZE - 1) / IONIFS_SECTOR_SIZE,
-		    dirents, IONIFS_SECTOR_SIZE * 8);
+		error = ionifs_read_bytes(devvp, nodes[i].data_lba * IONIFS_SECTOR_SIZE,
+		    dirents, nodes[i].size);
 		if (error) {
 			kfree_data(dirents, IONIFS_SECTOR_SIZE * 8);
 			kfree_data(nodes, sizeof(struct ionifs_node) * sb->inode_count);
@@ -196,7 +194,7 @@ ionifs_mountroot(mount_t mp, vnode_t rvp, __unused vfs_context_t ctx)
 	}
 	mp->mnt_data = (typeof(mp->mnt_data))mnt;
 
-	error = ionifs_read_blocks(rvp, 0, 1, &sb, sizeof(sb));
+	error = ionifs_read_bytes(rvp, 0, &sb, sizeof(sb));
 	if (error) {
 		kfree_type(struct ionifs_mount, mnt);
 		mp->mnt_data = NULL;
