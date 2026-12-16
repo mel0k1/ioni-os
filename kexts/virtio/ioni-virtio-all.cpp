@@ -13,11 +13,11 @@
  *      gives memset/memcpy/snprintf prototypes for -fno-builtin builds)
  *   1. class rename macros (pmj PJ_NAME_PREFIX convention)
  *   2. genccont container (C, included as source)
- *   3. SSDC multi-subrange memory descriptor (needed by block requests)
+ *   3. SSDC multi-subrange memory descriptor (needed by block requests;
+ *      header AND implementation - the class is kext-local, no kernel
+ *      symbols exist for it)
  *   4. pmj transport core: VirtioDevice -> VirtioLegacyPCIDevice
- *   5. pmj block device (dormant library: IOStorageFamily client layer
- *      does not exist yet, personality not registered this round)
- *   6. IONI PCI shim + drivers (root enumeration, blk/net/9p devices)
+ *   5. IONI PCI shim + drivers (root enumeration, blk/net/9p devices)
  */
 
 #include <string.h>
@@ -40,13 +40,12 @@ extern "C" int snprintf(char *str, size_t size, const char *fmt, ...);
 #include "vendored/genccont/slist.c"
 
 #include "vendored/SSDCMultiSubrangeMemoryDescriptor.h"
+#include "vendored/SSDCMultiSubrangeMemoryDescriptor.cpp"
 
 #include "vendored/VirtioDevice.h"
 #include "vendored/VirtioDevice.cpp"
 #include "vendored/VirtioLegacyPCIDevice.h"
 #include "vendored/VirtioLegacyPCIDevice.cpp"
-#include "vendored/VirtioBlockDevice.h"
-#include "vendored/VirtioBlockDevice.cpp"
 
 #include "ioni-pci-shim.cpp"
 #include "ioni-virtio-root.cpp"
