@@ -8,6 +8,8 @@ _advisory_read
 _advisory_read_ext
 _bcd2bin_data
 _bdevsw_add
+_cons_cinput
+_vblk_register_provider
 _bdevsw_isfree
 _bdevsw_remove
 _bpf_attach
