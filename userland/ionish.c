@@ -145,6 +145,8 @@ int main(int argc, char **argv)
 
 	char line[MAX_LINE];
 
+	fprintf(stderr, "ionish: interactive session ready\n");
+
 	for (;;) {
 		int c;
 		size_t len;

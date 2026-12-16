@@ -18,7 +18,9 @@ mkdir -p "$ROOT/bin" "$ROOT/sbin" "$ROOT/etc" "$ROOT/dev" \
 	"$ROOT/tmp" "$ROOT/var" "$ROOT/usr/lib" "$ROOT/Users"
 
 cp userland/init "$ROOT/sbin/init"
+cp userland/init "$ROOT/sbin/launchd"
 cp userland/ionish "$ROOT/bin/sh"
+cp userland/ionish "$ROOT/bin/ionish"
 
 cat > "$ROOT/etc/motd" <<'EOF'
 
@@ -43,3 +45,7 @@ rm -f "$DMG"
 hdiutil create -ov -quiet -size 64m -fs HFS+ -volname ioni \
 	-srcfolder "$ROOT" "$DMG"
 echo "rootfs: $DMG"
+
+IMG="${IMG:-$BUILD_DIR/ioni-rootfs.img}"
+python3 scripts/mkionifs.py "$ROOT" "$IMG" 64
+echo "rootfs: $IMG"
