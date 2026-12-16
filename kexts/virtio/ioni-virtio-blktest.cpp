@@ -25,6 +25,7 @@
 #include <IOKit/IOService.h>
 #include <IOKit/IOLib.h>
 #include <IOKit/IOBufferMemoryDescriptor.h>
+#include <IOKit/IOLocks.h>
 #include "vendored/VirtioDevice.h"
 #include "vendored/SSDCMultiSubrangeMemoryDescriptor.h"
 
@@ -38,10 +39,21 @@
 /* request header: type u32, reserved u32, sector u64 */
 #define BLK_REQ_HDR_SIZE 16
 #define BLK_T_IN         0   /* read */
+#define BLK_T_OUT        1
 #define BLK_S_OK         0
 
 #define SECTOR_SIZE 512
 #define POLL_MS     1000
+
+struct vblk_ops {
+        void *ctx;
+        uint64_t sectors;
+        uint32_t sector_size;
+        int (*rw)(void *ctx, int is_read, uint64_t sector, uint32_t count,
+            void *buf, uint32_t *done);
+};
+
+extern "C" int vblk_register_provider(const struct vblk_ops *ops, int *out_dev);
 
 class com_ioni_virtio_blktest : public IOService {
         OSDeclareDefaultStructors(com_ioni_virtio_blktest);
@@ -52,10 +64,18 @@ public:
 
 private:
         VirtioDevice* virtio;
+        uint64_t capacity;
+        IOLock* rwLock;
 
         static void completionAction(OSObject* target, void* ref,
             bool device_reset, uint32_t num_bytes_written);
         static void readThread(void* param0, void* param1);
+        static int rwTrampoline(void* ctx, int is_read, uint64_t sector,
+            uint32_t count, void* buf, uint32_t* done);
+        int rwChunk(int is_read, uint64_t sector, uint32_t count,
+            void* buf, uint32_t* done);
+        int rwChunkLocked(int is_read, uint64_t sector, uint32_t count,
+            void* buf, uint32_t* done);
         void runReadTest(void);
 };
 
@@ -63,8 +83,16 @@ OSDefineMetaClassAndStructors(com_ioni_virtio_blktest, IOService);
 
 /* ------------------------------------------------------------------ */
 
+static uint32_t g_ioni_blk_unit = 0;
+
 struct ioni_blk_ctx {
         IOBufferMemoryDescriptor* data_md;
+        IOBufferMemoryDescriptor* status_md;
+};
+
+struct ioni_rw_ctx {
+        uint32_t* flag;
+        uint32_t* bytes;
         IOBufferMemoryDescriptor* status_md;
 };
 
@@ -92,6 +120,142 @@ com_ioni_virtio_blktest::completionAction(OSObject* target, void* ref,
         IOLog("com.ioni.virtio.blk: sector 0 read ok (%u bytes via virtqueue, "
             "device status OK) - host<->guest DMA datapath CONFIRMED\n",
             num_bytes_written);
+}
+
+static void
+rwCompletionAction(OSObject* target, void* ref,
+    bool device_reset, uint32_t num_bytes_written)
+{
+        ioni_rw_ctx* ctx = (ioni_rw_ctx*)ref;
+        (void)target;
+        if (ctx == NULL || device_reset)
+                return;
+        uint8_t status = *((const uint8_t*)ctx->status_md->getBytesNoCopy());
+        if (status == BLK_S_OK && ctx->flag)
+                *ctx->flag = 1;
+        if (ctx->bytes)
+                *ctx->bytes = num_bytes_written;
+}
+
+int
+com_ioni_virtio_blktest::rwChunk(int is_read, uint64_t sector, uint32_t count,
+    void* buf, uint32_t* done)
+{
+        ioni_rw_ctx rwctx = { NULL, NULL, NULL };
+        IOLockLock(rwLock);
+        int rc = rwChunkLocked(is_read, sector, count, buf, done);
+        IOLockUnlock(rwLock);
+        return rc;
+}
+
+int
+com_ioni_virtio_blktest::rwChunkLocked(int is_read, uint64_t sector, uint32_t count,
+    void* buf, uint32_t* done)
+{
+        ioni_rw_ctx rwctx = { NULL, NULL, NULL };
+        IOBufferMemoryDescriptor* hdr = NULL;
+        IOBufferMemoryDescriptor* status = NULL;
+        IOMemoryDescriptor* data = NULL;
+        SSDCMemoryDescriptorSubrange ranges[2];
+        SSDCMultiSubrangeMemoryDescriptor* readable = NULL;
+        SSDCMultiSubrangeMemoryDescriptor* writable = NULL;
+        uint32_t flag = 0;
+        uint8_t* req;
+        IOReturn r;
+        uint32_t ms;
+
+        if (count == 0) {
+                if (done) *done = 0;
+                return 0;
+        }
+
+        hdr = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
+            kernel_task, kIODirectionOut, BLK_REQ_HDR_SIZE, 0xffffffffull << 12);
+        status = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
+            kernel_task, kIODirectionIn, 1, 0xffffffffull << 12);
+        data = IOMemoryDescriptor::withAddressRange(
+            (vm_address_t)(uintptr_t)buf, (vm_size_t)(count * SECTOR_SIZE),
+            is_read ? kIODirectionIn : kIODirectionOut, kernel_task);
+        if (hdr == NULL || status == NULL || data == NULL) {
+                IOLog("com.ioni.virtio.blk: rw alloc failed\n");
+                if (hdr) hdr->release();
+                if (status) status->release();
+                if (data) data->release();
+                return ENOMEM;
+        }
+
+        req = (uint8_t*)hdr->getBytesNoCopy();
+        memset(req, 0, BLK_REQ_HDR_SIZE);
+        req[0] = is_read ? BLK_T_IN : BLK_T_OUT;
+        req[8] = (uint8_t)(sector & 0xff);
+        req[9] = (uint8_t)((sector >> 8) & 0xff);
+        req[10] = (uint8_t)((sector >> 16) & 0xff);
+        req[11] = (uint8_t)((sector >> 24) & 0xff);
+
+        rwctx.flag = &flag;
+        rwctx.bytes = done;
+        rwctx.status_md = status;
+
+        VirtioCompletion completion = {
+                .action = &rwCompletionAction,
+                .target = this,
+                .ref = &rwctx,
+        };
+
+        if (is_read) {
+                ranges[0] = { data, 0, count * SECTOR_SIZE };
+                ranges[1] = { status, 0, 1 };
+                writable = SSDCMultiSubrangeMemoryDescriptor::withDescriptorRanges(
+                    ranges, 2, kIODirectionIn, false);
+                if (writable == NULL) {
+                        hdr->release(); status->release(); data->release();
+                        return ENOMEM;
+                }
+                r = virtio->submitBuffersToVirtqueue(BLK_QUEUE, hdr, writable, completion);
+        } else {
+                ranges[0] = { hdr, 0, BLK_REQ_HDR_SIZE };
+                ranges[1] = { data, 0, count * SECTOR_SIZE };
+                readable = SSDCMultiSubrangeMemoryDescriptor::withDescriptorRanges(
+                    ranges, 2, kIODirectionOut, false);
+                if (readable == NULL) {
+                        hdr->release(); status->release(); data->release();
+                        return ENOMEM;
+                }
+                r = virtio->submitBuffersToVirtqueue(BLK_QUEUE, readable, status, completion);
+        }
+
+        if (r != kIOReturnSuccess) {
+                IOLog("com.ioni.virtio.blk: rw submit failed 0x%x\n", r);
+                if (readable) readable->release();
+                if (writable) writable->release();
+                hdr->release(); status->release(); data->release();
+                return EIO;
+        }
+
+        for (ms = 0; ms < POLL_MS; ms += 10) {
+                if (virtio->pollCompletedRequestsInVirtqueue(BLK_QUEUE, 1) > 0
+                    && flag)
+                        break;
+                IOSleep(10);
+        }
+
+        if (readable) readable->release();
+        if (writable) writable->release();
+        hdr->release(); status->release(); data->release();
+
+        if (!flag) {
+                return EIO;
+        }
+        if (done) *done = count;
+        return 0;
+}
+
+int
+com_ioni_virtio_blktest::rwTrampoline(void* ctx, int is_read, uint64_t sector,
+    uint32_t count, void* buf, uint32_t* done)
+{
+        com_ioni_virtio_blktest* self = (com_ioni_virtio_blktest*)ctx;
+        return self->rwChunk(is_read, sector, count, buf, done);
 }
 
 void
@@ -175,9 +339,17 @@ com_ioni_virtio_blktest::readThread(void* param0, void* param1)
 bool
 com_ioni_virtio_blktest::start(IOService * provider)
 {
+        uint32_t unit;
+        int bdev;
+
         virtio = OSDynamicCast(VirtioDevice, provider);
         if (virtio == NULL) {
                 IOLog("com.ioni.virtio.blk: provider is not a VirtioDevice\n");
+                return false;
+        }
+        rwLock = IOLockAlloc();
+        if (rwLock == NULL) {
+                IOLog("com.ioni.virtio.blk: IOLockAlloc failed\n");
                 return false;
         }
         /* IOService::open returns bool in xnu-12377 (true = success). */
@@ -195,7 +367,7 @@ com_ioni_virtio_blktest::start(IOService * provider)
                 return false;
         }
 
-        uint64_t capacity = virtio->readDeviceConfig64LE(BLK_CFG_CAPACITY_LO);
+        capacity = virtio->readDeviceConfig64LE(BLK_CFG_CAPACITY_LO);
         IOLog("com.ioni.virtio.blk: capacity %llu sectors (%llu MiB), "
             "features 0x%x->0x%x\n", capacity, capacity >> 11, dev_features, use);
 
@@ -212,6 +384,30 @@ com_ioni_virtio_blktest::start(IOService * provider)
                 return false;
 
         virtio->startDevice();
+
+        unit = g_ioni_blk_unit++;
+        if (unit > 0 && capacity > 0) {
+                struct vblk_ops ops = {
+                        .ctx = this,
+                        .sectors = capacity,
+                        .sector_size = SECTOR_SIZE,
+                        .rw = &com_ioni_virtio_blktest::rwTrampoline,
+                };
+                bdev = 0;
+                r = vblk_register_provider(&ops, &bdev);
+                if (r == 0) {
+                        setProperty("BSD Name", "vblk0");
+                        setProperty("BSD Major",
+                            (unsigned long long)(((unsigned int)bdev >> 24) & 0xff), 32);
+                        setProperty("BSD Minor", 0ULL, 32);
+                        IOLog("com.ioni.virtio.blk: vblk0 registered "
+                            "(unit %u, %llu sectors)\n", unit, capacity);
+                } else {
+                        IOLog("com.ioni.virtio.blk: vblk registration "
+                            "failed 0x%x\n", r);
+                }
+                return true;
+        }
 
         /* Kernel threads created via kernel_thread_start run their
          * continuation again after EVERY block (VM allocations block!),
