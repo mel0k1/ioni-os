@@ -28,7 +28,7 @@ Ioni — экспериментальная операционная систе�
 
 | # | Этап | Статус |
 |---|------|--------|
-| 1 | Ядро собирается и загружается в ВМ | сборка есть · загрузка — дальше |
+| 1 | Ядро собирается и загружается в ВМ | ядро грузится в QEMU · KC и драйверы в работе |
 | 2 | Минимальный userland: libc, init, shell | начат — init, шелл, rootfs-образ |
 | 3 | **Порт Homebrew** — пакетный менеджер на Ioni | цель |
 | 4 | **XQuartz + FluxBox** — графический десктоп на X11 | цель |
@@ -50,6 +50,7 @@ Ioni — экспериментальная операционная систе�
 | `security/` | Подсистема безопасности ядра (MAC-фреймворк) |
 | `libkdd/` `libsa/` `tools/` `tests/` | Отладочные данные ядра, библиотеки, инструменты, тесты |
 | `userland/` | Собственные init и шелл Ioni — первые нативные куски |
+| `kexts/` | Собственные kext'ы Ioni: ioni-bringup, ioni-hello, драйвер клавиатуры PS/2 и семейство VirtIO (PCI-шим, blk/net/9p) на вендоренном LGPL-3.0 транспорте |
 | `boot/xnu-loader/` | UEFI-загрузчик (BSD-3, вендорен из PureDarwin/xnu-loader): грузит x86_64-ядро на QEMU |
 | `boot/kc-tools/` | Открытый сборщик kernel collection (BSD-3, вендорен из PureDarwin/kc-tools) |
 
@@ -64,7 +65,7 @@ KERNEL_CONFIGS=DEVELOPMENT ARCH_CONFIGS=X86_64 ./scripts/build.sh   # свой �
 
 При первом запуске `build.sh` вызывает `scripts/deps.sh`, который собирает fakeroot с тем, что нужно ядру: экспортированные заголовки ядра, заголовки libplatform и `libfirehose_kernel.a` из libdispatch Apple — всё запиновано на теги соответствующего release-манифеста macOS (26.5: `libdispatch-1542.100.32`, `libplatform-375.120.2`). `mig` и ctf-утилиты собираются только если Xcode их не даёт. Артефакты падают в `BUILD/obj/<CONFIG>_<ARCH>/`: `kernel` — загружаемый образ, `kernel.unstripped` — с символами для отладки; `./scripts/clean.sh` чистит дерево сборки.
 
-CI запускается на каждый пуш в `main` и на pull request'ы на раннерах `macos-26` в GitHub Actions: экспорт заголовков для ARM64 и X86_64 и полная сборка **x86_64-ядра** — жёсткие гейты, бинарник x86_64-ядра выкладывается как артефакт сборки. ARM64-джоба остаётся experimental, пока для её линковки не появятся машинные библиотеки из KDK (sptm/txm).
+CI запускается на каждый пуш в `main` и на pull request'ы: экспорт заголовков для ARM64 и X86_64 и полная сборка **x86_64-ядра** — жёсткие гейты, бинарник x86_64-ядра выкладывается как артефакт сборки. ARM64-ядро VMAPPLE линкуется с KDK 26.5 как неблокирующая джоба. Над ядром CI собирает **kernel collection через kc-tools** (джоба `kernel-kc`), грузит сырое ядро и KC в QEMU с OK-mark гейтом по serial (`boot-qemu`, `boot-kc`), собирает **цепочку libSystem и BSD-наборы утилит** статическими бинарниками против неё (`libsystem`, `bsd-utils`, логи уходят в ветку `ci-logs`) и прогоняет сборку init/ionish со смоук-тестами, rootfs-образ и адверсариальный ASan/UBSan-корпус.
 
 ## Загрузка в QEMU
 
@@ -78,7 +79,7 @@ cmake --build boot/xnu-loader/build -j
 ./scripts/qemu-boot.sh BUILD/obj/RELEASE_X86_64/kernel
 ```
 
-`scripts/qemu-boot.sh` собирает FAT ESP-образ (`BOOTX64.EFI` + `kernel`), запускает OVMF + QEMU (q35, TCG) с захватом serial-консоли в `BUILD/qemu-serial.log` и проходит, если ядро выдало serial-вывод. `IONI_BOOT_ARGS` переопределяет дефолтные boot-args загрузчика; логи падают в `BUILD/`. Тот же сценарий крутится в CI на `ubuntu-24.04`-раннере на каждый пуш.
+`scripts/qemu-boot.sh` собирает FAT ESP-образ (`BOOTX64.EFI` + `kernel`), запускает OVMF + QEMU (q35, TCG) с захватом serial-консоли в `BUILD/qemu-serial.log` и проходит, если ядро выдало serial-вывод. `IONI_BOOT_ARGS` переопределяет дефолтные boot-args загрузчика; логи падают в `BUILD/`. Тот же сценарий крутится в CI на `ubuntu-24.04`-раннере на каждый пуш. Путь kernel collection идёт через тот же загрузчик: `scripts/build-kc.sh` заворачивает ядро с prelink-драйверами (VirtIO blk/net/9p, PS/2, ioni-hello) в `ioni.kc`, а CI-гейт загрузки проверяет OK-марки драйверов по serial.
 
 ## Userland
 
@@ -87,7 +88,7 @@ cmake --build boot/xnu-loader/build -j
 - `init` — PID 1: подключает консоль, запускает шелл, собирает сирот и перезапускает шелл после выхода
 - `ionish` — небольшой POSIX-шелл: встроенные `cd`, `echo`, `pwd`, `env`, `exit`, внешние команды через fork+exec
 
-Оба собираются сегодня под хостовый SDK — бинарно совместимы с базой XNU — и прогоняют смоук-тесты в CI на каждом ране. `scripts/rootfs.sh` собирает корневую ФС (`/sbin/init`, `/bin/sh`, `/etc/motd`, `/etc/rc`) в HFS+-образ `ioni-rootfs.dmg`, который тоже выкладывается артефактом CI. Вырастить это в собственную libc (Libsystem) и dyld — следующая веха userland'а.
+Оба собираются сегодня под хостовый SDK — бинарно совместимы с базой XNU — и прогоняют смоук-тесты в CI на каждом ране. `scripts/rootfs.sh` собирает корневую ФС (`/sbin/init`, `/bin/sh`, `/etc/motd`, `/etc/rc`) в HFS+-образ `ioni-rootfs.dmg`, который тоже выкладывается артефактом CI. Веха libc уже зелёная в CI: libsyscall, pthread, malloc, blocks, dispatch и libc собираются из исходников против ядра Ioni, а BSD-наборы утилит (file_cmds, shell_cmds, text_cmds) статически линкуются поверх. Дальше - сложить утилиты в rootfs и закрыть dyld.
 
 ## Лицензия
 

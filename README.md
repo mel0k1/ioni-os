@@ -28,7 +28,7 @@ Big milestones on the way, smaller steps between them:
 
 | # | Milestone | Status |
 |---|-----------|--------|
-| 1 | Kernel builds and boots in a VM | building · boot planned |
+| 1 | Kernel builds and boots in a VM | kernel boots in QEMU · KC + drivers underway |
 | 2 | Minimal userland: libc, init, shell | started — init, shell, rootfs image |
 | 3 | **Homebrew port** — package management on Ioni | goal |
 | 4 | **XQuartz + FluxBox** — a graphical X11 desktop | goal |
@@ -50,6 +50,7 @@ The repository currently holds the XNU source base:
 | `security/` | Kernel security subsystem (MAC framework) |
 | `libkdd/` `libsa/` `tools/` `tests/` | Kernel debug data, standalone libs, tooling, tests |
 | `userland/` | Ioni's own init and shell — the first native pieces |
+| `kexts/` | Ioni's kernel extensions: ioni-bringup, ioni-hello, a PS/2 keyboard driver and the VirtIO family (PCI shim, blk/net/9p) on a vendored LGPL-3.0 transport |
 | `boot/xnu-loader/` | UEFI bootloader (BSD-3, vendored from PureDarwin/xnu-loader): boots the x86_64 kernel Mach-O on QEMU |
 | `boot/kc-tools/` | Open kernel collection builder (BSD-3, vendored from PureDarwin/kc-tools) |
 
@@ -64,7 +65,7 @@ KERNEL_CONFIGS=DEVELOPMENT ARCH_CONFIGS=X86_64 ./scripts/build.sh   # custom var
 
 On the first run `build.sh` calls `scripts/deps.sh`, which assembles a fakeroot with the pieces the kernel needs: exported kernel headers, libplatform headers and `libfirehose_kernel.a` from Apple's libdispatch — all pinned to the tags of the matching macOS release manifest (26.5: `libdispatch-1542.100.32`, `libplatform-375.120.2`). `mig` and the ctf tools are built only when Xcode doesn't provide them. Artifacts land in `BUILD/obj/<CONFIG>_<ARCH>/`: `kernel` is the bootable image, `kernel.unstripped` keeps symbols for debugging; `./scripts/clean.sh` wipes the build tree.
 
-CI runs on every push to `main` and on pull requests on GitHub Actions `macos-26` runners: header exports for ARM64 and X86_64 and a full **x86_64 kernel build** are hard gates, and the x86_64 kernel binary is uploaded as a build artifact. The ARM64 kernel job stays experimental until its link gets KDK machine libraries (sptm/txm).
+CI runs on every push to `main` and on pull requests: header exports for ARM64 and X86_64 and a full **x86_64 kernel build** are hard gates, and the x86_64 kernel binary is uploaded as a build artifact. The ARM64 VMAPPLE kernel links with KDK 26.5 as a non-blocking job. Above the kernel, CI builds the **kernel collection with kc-tools** (job `kernel-kc`), boots the raw kernel and the KC in QEMU behind an OK-mark gate over serial (`boot-qemu`, `boot-kc`), builds the **libSystem chain and BSD utility suites** as static binaries against it (`libsystem`, `bsd-utils`, logs pushed to the `ci-logs` branch), and runs the init/ionish build with smoke tests, the rootfs image and an ASan/UBSan adversarial suite.
 
 ## Booting in QEMU
 
@@ -78,7 +79,7 @@ cmake --build boot/xnu-loader/build -j
 ./scripts/qemu-boot.sh BUILD/obj/RELEASE_X86_64/kernel
 ```
 
-`scripts/qemu-boot.sh` builds a FAT ESP image (`BOOTX64.EFI` + `kernel`), starts OVMF + QEMU (q35, TCG) with the serial console captured to `BUILD/qemu-serial.log`, and passes when the kernel produces serial output. `IONI_BOOT_ARGS` overrides the loader default boot-args; logs land in `BUILD/`. The same flow runs in CI on an `ubuntu-24.04` runner on every push.
+`scripts/qemu-boot.sh` builds a FAT ESP image (`BOOTX64.EFI` + `kernel`), starts OVMF + QEMU (q35, TCG) with the serial console captured to `BUILD/qemu-serial.log`, and passes when the kernel produces serial output. `IONI_BOOT_ARGS` overrides the loader default boot-args; logs land in `BUILD/`. The same flow runs in CI on an `ubuntu-24.04` runner on every push. The kernel collection path goes through the same loader: `scripts/build-kc.sh` wraps the kernel with prelinked kexts (VirtIO blk/net/9p, PS/2, ioni-hello) into `ioni.kc`, and the CI boot gate asserts the driver OK marks over serial.
 
 ## Userland
 
@@ -87,7 +88,7 @@ The first pieces of Ioni's own userland live in `userland/`:
 - `init` — PID 1: binds the console, spawns the shell, reaps orphans and respawns the shell when it exits
 - `ionish` — a small POSIX shell: `cd`, `echo`, `pwd`, `env` and `exit` builtins, external commands via fork+exec
 
-Both build against the host SDK today — binary-compatible with the XNU base — and are smoke-tested in CI on every run. `scripts/rootfs.sh` assembles a root filesystem (`/sbin/init`, `/bin/sh`, `/etc/motd`, `/etc/rc`) into an HFS+ `ioni-rootfs.dmg`, uploaded as a CI artifact. Growing this into a self-built libc (Libsystem) and dyld is the next userland milestone.
+Both build against the host SDK today — binary-compatible with the XNU base — and are smoke-tested in CI on every run. `scripts/rootfs.sh` assembles a root filesystem (`/sbin/init`, `/bin/sh`, `/etc/motd`, `/etc/rc`) into an HFS+ `ioni-rootfs.dmg`, uploaded as a CI artifact. The libc milestone is already green in CI: libsyscall, pthread, malloc, blocks, dispatch and libc build from source against the Ioni kernel, and the BSD utility suites (file_cmds, shell_cmds, text_cmds) build as static binaries on top. Wiring the utilities into the rootfs and finishing dyld are the next userland steps.
 
 ## Licensing
 
