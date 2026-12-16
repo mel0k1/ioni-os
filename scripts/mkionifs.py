@@ -22,7 +22,7 @@ class Builder:
     def __init__(self, total_sectors):
         self.total_sectors = total_sectors
         self.image = bytearray(total_sectors * SECTOR)
-        self.next_lba = 0
+        self.next_lba = 1
         self.inodes = []
         self.data_end = 0
 
@@ -100,6 +100,7 @@ class Builder:
         off = inode_lba * SECTOR
         for i, node in enumerate(self.inodes):
             raw = node["raw"]
+            struct.pack_into("<I", raw, 8, node["size"])
             struct.pack_into("<I", raw, 44, node["data_lba"])
             self.image[off + i * INODE_SIZE: off + (i + 1) * INODE_SIZE] = raw
 
