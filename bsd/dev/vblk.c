@@ -97,9 +97,6 @@ vblk_ioctl(dev_t dev, u_long cmd, caddr_t data, __unused int flag, __unused stru
 		count = vblk_ops.sectors * vblk_ops.sector_size / blocksize;
 		*(uint64_t *)data = count;
 		return 0;
-	case DKIOCGETBLOCKCOUNT32:
-		*(uint32_t *)data = (uint32_t)(vblk_ops.sectors * vblk_ops.sector_size / blocksize);
-		return 0;
 	case DKIOCISWRITABLE:
 		*(uint32_t *)data = 1;
 		return 0;
