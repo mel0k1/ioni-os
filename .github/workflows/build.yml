@@ -85,14 +85,14 @@ jobs:
 
       - name: boot in qemu
         run: |
-          KERNEL=$(find BUILD/obj -type f -name kernel | head -n1)
+          KERNEL=$(find BUILD/obj -type f -name kernel ! -path "*.dSYM*" | head -n1)
           echo "kernel: $KERNEL"
           IONI_BOOT_ARGS="-v keepsyms=1 serial=3 debug=0x8 kt=2 startup_debug=1" IONI_QEMU_TIMEOUT=600 IONI_QEMU_SMP=1 ./scripts/qemu-boot.sh "$KERNEL"
 
       - name: gdb corruption hunt
         if: always()
         run: |
-          KERNEL=$(find BUILD/obj -type f -name kernel | head -n1)
+          KERNEL=$(find BUILD/obj -type f -name kernel ! -path "*.dSYM*" | head -n1)
           IONI_BOOT_ARGS="-v keepsyms=1 serial=3 debug=0x8" IONI_QEMU_TIMEOUT=400 IONI_QEMU_SMP=1 IONI_QEMU_GDB=1 ./scripts/qemu-boot.sh "$KERNEL" BUILD/hunt
 
       - name: upload boot logs

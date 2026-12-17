@@ -45,6 +45,9 @@
 #define SECTOR_SIZE 512
 #define POLL_MS     1000
 
+#define KEXT_ENOMEM 12
+#define KEXT_EIO    5
+
 struct vblk_ops {
         void *ctx;
         uint64_t sectors;
@@ -181,7 +184,7 @@ com_ioni_virtio_blktest::rwChunkLocked(int is_read, uint64_t sector, uint32_t co
                 if (hdr) hdr->release();
                 if (status) status->release();
                 if (data) data->release();
-                return ENOMEM;
+                return KEXT_ENOMEM;
         }
 
         req = (uint8_t*)hdr->getBytesNoCopy();
@@ -209,7 +212,7 @@ com_ioni_virtio_blktest::rwChunkLocked(int is_read, uint64_t sector, uint32_t co
                     ranges, 2, kIODirectionIn, false);
                 if (writable == NULL) {
                         hdr->release(); status->release(); data->release();
-                        return ENOMEM;
+                        return KEXT_ENOMEM;
                 }
                 r = virtio->submitBuffersToVirtqueue(BLK_QUEUE, hdr, writable, completion);
         } else {
@@ -219,7 +222,7 @@ com_ioni_virtio_blktest::rwChunkLocked(int is_read, uint64_t sector, uint32_t co
                     ranges, 2, kIODirectionOut, false);
                 if (readable == NULL) {
                         hdr->release(); status->release(); data->release();
-                        return ENOMEM;
+                        return KEXT_ENOMEM;
                 }
                 r = virtio->submitBuffersToVirtqueue(BLK_QUEUE, readable, status, completion);
         }
@@ -229,7 +232,7 @@ com_ioni_virtio_blktest::rwChunkLocked(int is_read, uint64_t sector, uint32_t co
                 if (readable) readable->release();
                 if (writable) writable->release();
                 hdr->release(); status->release(); data->release();
-                return EIO;
+                return KEXT_EIO;
         }
 
         for (ms = 0; ms < POLL_MS; ms += 10) {
@@ -244,7 +247,7 @@ com_ioni_virtio_blktest::rwChunkLocked(int is_read, uint64_t sector, uint32_t co
         hdr->release(); status->release(); data->release();
 
         if (!flag) {
-                return EIO;
+                return KEXT_EIO;
         }
         if (done) *done = count;
         return 0;
